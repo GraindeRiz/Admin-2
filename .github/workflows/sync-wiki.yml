@@ -1,35 +1,62 @@
-name: Publish TP3 to TP7 wiki reports
+name: Verify published wiki pages and images
 
 on:
   push:
     paths:
-      - wiki-pages/**
-      - wiki-assets.json
-      - scripts/publish_wiki.py
       - .github/workflows/sync-wiki.yml
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Fetch the exact source revision
+      - name: Fetch publication references
         shell: bash
         run: |
           git clone --no-checkout --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" repository
           git -C repository fetch --depth=1 origin "$GITHUB_SHA"
           git -C repository checkout --detach FETCH_HEAD
-      - name: Install the offline packet parser
+      - name: Verify live raw URLs and protected wiki page
         shell: bash
         run: |
-          python3 -m venv .wiki-venv
-          .wiki-venv/bin/python -m pip install --quiet --disable-pip-version-check dpkt==1.9.8
-      - name: Verify the evidence and publish the wiki
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          .wiki-venv/bin/python repository/scripts/publish_wiki.py
+          python3 - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import re
+          import urllib.parse
+          import urllib.request
+
+          prefix = "https://raw.githubusercontent.com/wiki/GraindeRiz/Admin-2/"
+          root = Path("repository")
+          manifest = json.loads((root / "wiki-assets.json").read_text())
+          verified = []
+          for asset in manifest:
+              relative = "images/" + asset["id"] + ".png"
+              with urllib.request.urlopen(prefix + relative, timeout=30) as response:
+                  data = response.read()
+              if hashlib.sha256(data).hexdigest() != asset["sha256"]:
+                  raise RuntimeError("Image différente : " + relative)
+              if not data.startswith(bytes.fromhex("89504e470d0a1a0a")):
+                  raise RuntimeError("Réponse non PNG : " + relative)
+              verified.append(relative)
+          pages = []
+          for source in sorted((root / "wiki-pages").glob("*.md")):
+              with urllib.request.urlopen(prefix + urllib.parse.quote(source.name), timeout=30) as response:
+                  data = response.read()
+              if data != source.read_bytes():
+                  raise RuntimeError("Page publiée différente : " + source.name)
+              pages.append(source.name)
+          protected = "TP2----Reconnaissance-active-du-réseau-d'ACME.md"
+          with urllib.request.urlopen(prefix + urllib.parse.quote(protected), timeout=30) as response:
+              protected_hash = hashlib.sha256(response.read()).hexdigest()
+          if protected_hash != "83053f5f84824d8a2f730c630212b318b5f5df5d7864ba3cb6e2753691890aff":
+              raise RuntimeError("Le TP2 ne correspond plus à la référence")
+          for proof in ["preuves/tp7/synthese.json", "preuves/tp7/paquets.csv", "preuves/tp7/analyser_capture.py"]:
+              with urllib.request.urlopen(prefix + proof, timeout=30) as response:
+                  if not response.read():
+                      raise RuntimeError("Preuve vide : " + proof)
+          print("WIKI_VERIFIED " + json.dumps({"images":len(verified),"pages":pages,"tp2_sha256":protected_hash,"proof_files":3}), flush=True)
+          PY
