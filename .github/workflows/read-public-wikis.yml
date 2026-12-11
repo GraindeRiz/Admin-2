@@ -1,4 +1,4 @@
-name: Read public wiki pages
+name: Read public wiki pages and images
 
 on:
   push:
@@ -58,4 +58,41 @@ jobs:
                       ensure_ascii=True,
                   ).encode("utf-8")
                   print("WIKI_DATA " + base64.b64encode(data).decode("ascii"), flush=True)
+                  if label == "source":
+                      import re
+                      import urllib.request
+                      import urllib.parse
+                      for page in pages:
+                          if not re.match(r"^TP[3-7](?:-|$)", page["path"]):
+                              continue
+                          references = re.findall(r'!\[[^\]]*\]\(([^)]+)\)|src="([^"]+)"', page["content"])
+                          for number, pair in enumerate(references, 1):
+                              reference = pair[0] or pair[1]
+                              image_id = page["path"].split("-")[0].lower() + "-" + str(number).zfill(2)
+                              try:
+                                  if reference.startswith("https://github.com/user-attachments/assets/"):
+                                      request = urllib.request.Request(reference, headers={"User-Agent": "WikiAssetExport/1.0"})
+                                      with urllib.request.urlopen(request, timeout=30) as response:
+                                          payload = response.read(12 * 1024 * 1024)
+                                          media_type = response.headers.get_content_type()
+                                  else:
+                                      candidate = (target / urllib.parse.unquote(reference)).resolve()
+                                      candidate.relative_to(target.resolve())
+                                      payload = candidate.read_bytes()
+                                      media_type = "image/png"
+                                  encoded = base64.b64encode(payload).decode("ascii")
+                                  chunks = [encoded[i:i+48000] for i in range(0, len(encoded), 48000)]
+                                  print("WIKI_IMAGE_META " + json.dumps({
+                                      "id": image_id, "page": page["path"], "reference": reference,
+                                      "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
+                                      "media_type": media_type, "parts": len(chunks)
+                                  }, ensure_ascii=True), flush=True)
+                                  for index, chunk in enumerate(chunks):
+                                      print("WIKI_IMAGE_PART " + json.dumps({
+                                          "id": image_id, "index": index, "data": chunk
+                                      }), flush=True)
+                              except Exception as error:
+                                  print("WIKI_IMAGE_ERROR " + json.dumps({
+                                      "id": image_id, "reference": reference, "error": str(error)
+                                  }), flush=True)
           PY
