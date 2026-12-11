@@ -1,0 +1,61 @@
+name: Read public wiki pages
+
+on:
+  push:
+    paths:
+      - .github/workflows/read-public-wikis.yml
+
+permissions: {}
+
+jobs:
+  read-wikis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read both wiki repositories without modifying them
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import pathlib
+          import subprocess
+          import tempfile
+
+          repositories = [
+              ("source", "https://github.com/Boureym0/S-curit-des-r-seaux.wiki.git"),
+              ("destination", "https://github.com/GraindeRiz/Admin-2.wiki.git"),
+          ]
+          with tempfile.TemporaryDirectory() as root:
+              for label, url in repositories:
+                  target = pathlib.Path(root) / label
+                  result = subprocess.run(
+                      ["git", "clone", "--depth=1", url, str(target)],
+                      capture_output=True, text=True, timeout=90,
+                  )
+                  if result.returncode:
+                      print("WIKI_ERROR " + json.dumps(
+                          {"label": label, "error": result.stderr}, ensure_ascii=True
+                      ), flush=True)
+                      continue
+                  revision = subprocess.check_output(
+                      ["git", "-C", str(target), "rev-parse", "HEAD"], text=True
+                  ).strip()
+                  pages = []
+                  for path in sorted(target.rglob("*")):
+                      if path.is_file() and ".git" not in path.relative_to(target).parts:
+                          relative = path.relative_to(target).as_posix()
+                          if path.suffix.lower() in {".md", ".markdown", ".txt"}:
+                              payload = path.read_bytes()
+                              pages.append({
+                                  "path": relative,
+                                  "sha256": hashlib.sha256(payload).hexdigest(),
+                                  "content": payload.decode("utf-8"),
+                              })
+                  data = json.dumps(
+                      {"label": label, "url": url, "revision": revision, "pages": pages},
+                      ensure_ascii=True,
+                  ).encode("utf-8")
+                  print("WIKI_DATA " + base64.b64encode(data).decode("ascii"), flush=True)
+          PY
