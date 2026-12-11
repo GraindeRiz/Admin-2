@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.request
 
@@ -110,6 +111,7 @@ def main():
         analyser = target / "preuves/tp7/analyser_capture.py"
         spec = importlib.util.spec_from_file_location("analyse_tp7", analyser)
         module = importlib.util.module_from_spec(spec)
+        sys.dont_write_bytecode = True
         spec.loader.exec_module(module)
         summary = module.analyse(capture, target / "preuves/tp7")
         expected = {
