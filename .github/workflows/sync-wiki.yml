@@ -1,50 +1,35 @@
-name: Check wiki synchronization access
+name: Publish TP3 to TP7 wiki reports
 
 on:
   push:
     paths:
+      - wiki-pages/**
+      - wiki-assets.json
+      - scripts/publish_wiki.py
       - .github/workflows/sync-wiki.yml
 
 permissions:
   contents: write
 
 jobs:
-  check-wiki:
+  publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Check wiki read and push access without changing pages
+      - name: Fetch the exact source revision
+        shell: bash
+        run: |
+          git clone --no-checkout --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" repository
+          git -C repository fetch --depth=1 origin "$GITHUB_SHA"
+          git -C repository checkout --detach FETCH_HEAD
+      - name: Install the offline packet parser
+        shell: bash
+        run: |
+          python3 -m venv .wiki-venv
+          .wiki-venv/bin/python -m pip install --quiet --disable-pip-version-check dpkt==1.9.8
+      - name: Verify the evidence and publish the wiki
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          python3 - <<'PY'
-          import base64
-          import hashlib
-          import json
-          import os
-          import pathlib
-          import subprocess
-          import tempfile
-
-          with tempfile.TemporaryDirectory() as root:
-              target = pathlib.Path(root) / "wiki"
-              subprocess.run(
-                  ["git", "clone", "--depth=1", "https://github.com/GraindeRiz/Admin-2.wiki.git", str(target)],
-                  check=True, capture_output=True, text=True, timeout=90,
-              )
-              revision = subprocess.check_output(["git", "-C", str(target), "rev-parse", "HEAD"], text=True).strip()
-              branch = subprocess.check_output(["git", "-C", str(target), "branch", "--show-current"], text=True).strip()
-              credential = base64.b64encode(("x-access-token:" + os.environ["GH_TOKEN"]).encode()).decode()
-              result = subprocess.run(
-                  ["git", "-c", "http.extraHeader=AUTHORIZATION: basic " + credential,
-                   "-C", str(target), "push", "--dry-run", "origin", "HEAD:" + branch],
-                  capture_output=True, text=True, timeout=90,
-              )
-              print("WIKI_ACCESS " + json.dumps({
-                  "revision": revision, "branch": branch, "push_dry_run_exit": result.returncode,
-                  "stdout": result.stdout, "stderr": result.stderr,
-                  "files": [{"path": p.relative_to(target).as_posix(), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-                            for p in sorted(target.rglob("*")) if p.is_file() and ".git" not in p.relative_to(target).parts]
-              }, ensure_ascii=True), flush=True)
-          PY
+          .wiki-venv/bin/python repository/scripts/publish_wiki.py
